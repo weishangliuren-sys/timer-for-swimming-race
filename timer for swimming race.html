@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Swimming Timer</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+body{
+  font-family:Arial;
+  background:#f4f4f4;
+  margin:0;
+  padding:20px;
+  text-align:center;
+}
+
+button{
+  padding:10px 22px;
+  margin:5px;
+  font-size:15px;
+  border:none;
+  border-radius:40px;
+  background:#222;
+  color:white;
+  cursor:pointer;
+}
+button:active{transform:scale(0.95);}
+
+.toggleBox{
+  display:inline-flex;
+  border:2px solid #333;
+  border-radius:8px;
+  overflow:hidden;
+  margin:10px;
+}
+.toggleBox div{
+  padding:8px 20px;
+  cursor:pointer;
+  background:white;
+}
+.toggleBox .active{
+  background:#ddd;
+  font-weight:bold;
+}
+
+#time{
+  font-size:40px;
+  margin:20px;
+}
+
+table{
+  margin:20px auto;
+  border-collapse:collapse;
+  background:white;
+}
+th,td{
+  border:1px solid #999;
+  padding:6px 12px;
+  text-align:center;
+}
+th{background:#eee;}
+
+.hidden{display:none;}
+
+.resultSheet{
+  background:#eaeaea;
+  padding:30px;
+  max-width:900px;
+  margin:0 auto;
+  text-align:left;
+}
+
+.resultInfo div{
+  margin-bottom:8px;
+  font-size:18px;
+}
+
+.resultTable{
+  width:100%;
+  border-collapse:collapse;
+  font-size:18px;
+  background:#f8f8f8;
+}
+.resultTable th,
+.resultTable td{
+  border:1px solid #999;
+  padding:8px;
+  text-align:center;
+}
+
+.inlineInput{
+  font-size:18px;
+  border:none;
+  border-bottom:1px solid #aaa;
+  background:transparent;
+}
+
+/* 保存時用 */
+.save-mode{
+  width:390px !important;
+  aspect-ratio:9/16;
+  overflow:hidden;
+  margin:0 auto;
+  background:#eaeaea;
+}
+
+.no-underline{
+  border:none !important;
+}
+</style>
+</head>
+<body>
+
+<!-- ================= メイン画面 ================= -->
+
+<div id="mainScreen">
+
+<h2>Swimming Timer</h2>
+
+<div class="toggleBox">
+  <div id="shortBtn" class="active" onclick="setPool('short')">短水路</div>
+  <div id="longBtn" onclick="setPool('long')">長水路</div>
+</div>
+
+<div id="time">00:00.00</div>
+
+<button id="startStopBtn" onclick="startStop()">スタート</button>
+<button onclick="recordLap()">ラップ</button>
+<button onclick="manualInput()">手動入力</button>
+<button onclick="confirmReset()">リセット</button>
+<button onclick="goInputScreen()">保存</button>
+
+<table>
+<thead>
+<tr>
+<th>距離</th>
+<th>Split</th>
+<th>Lap(25m)</th>
+<th>Lap(50m)</th>
+<th>Lap(100m)</th>
+<th>削除</th>
+</tr>
+</thead>
+<tbody id="tableBody"></tbody>
+</table>
+
+</div>
+
+<!-- ================= 入力＆保存画面 ================= -->
+
+<div id="inputScreen" class="hidden">
+<div class="resultSheet">
+
+<button onclick="backToMain()">最初に戻る</button>
+
+<div class="resultInfo">
+<div>Swimmer <input class="inlineInput" id="swimmer"></div>
+<div>Team <input class="inlineInput" id="team"></div>
+<div>Event <input class="inlineInput" id="event"></div>
+<div>Competition <input class="inlineInput" id="competition"></div>
+<div>RT <input class="inlineInput" id="rt"></div>
+<div>Date <input class="inlineInput" id="date"></div>
+<div>Comment <input class="inlineInput" id="memo"></div>
+<div>Record <span id="totalTime"></span></div>
+</div>
+
+<table class="resultTable" id="previewTable"></table>
+
+<br>
+<button onclick="finalSave()">保存</button>
+
+</div>
+</div>
+
+<script>
+
+let poolMode="short";
+let lapUnit=25;
+let laps=[];
+let running=false;
+let startTime=0;
+let interval=null;
+
+function setPool(mode){
+  if(running) return alert("計測中は変更不可");
+  poolMode=mode;
+  lapUnit=(mode==="short")?25:50;
+  shortBtn.classList.remove("active");
+  longBtn.classList.remove("active");
+  document.getElementById(mode==="short"?"shortBtn":"longBtn").classList.add("active");
+  resetAll();
+}
+
+function formatTime(ms){
+  if(ms<=0||isNaN(ms)) return "";
+  let total=ms/1000;
+  let m=Math.floor(total/60);
+  let s=(total%60).toFixed(2);
+  if(s<10)s="0"+s;
+  return (m>0?m+":":"")+s;
+}
+
+function startStop(){
+  if(!running){
+    running=true;
+    startTime=Date.now()-(laps.length?laps[laps.length-1]:0);
+    interval=setInterval(()=>{
+      time.innerText=formatTime(Date.now()-startTime)
+    },10);
+    startStopBtn.innerText="ストップ";
+  }else{
+    running=false;
+    clearInterval(interval);
+    startStopBtn.innerText="スタート";
+  }
+}
+
+function recordLap(){
+  if(!running) return;
+  laps.push(Date.now()-startTime);
+  rebuildTable();
+}
+
+function manualInput(){
+  let raw=prompt("数字のみ入力 (例 23610 → 2:36.10)");
+  if(!raw) return;
+  raw=raw.replace(/\D/g,"");
+  if(raw.length<3) return alert("最低3桁必要");
+
+  let cs=parseInt(raw.slice(-2));
+  let sec=parseInt(raw.slice(-4,-2)||0);
+  let min=parseInt(raw.slice(0,-4)||0);
+
+  let totalMs=(min*60+sec)*1000+cs*10;
+  laps.push(totalMs);
+  rebuildTable();
+}
+
+function deleteLap(i){
+  laps.splice(i,1);
+  rebuildTable();
+}
+
+function confirmReset(){
+  if(confirm("リセットしますか？")) resetAll();
+}
+
+function resetAll(){
+  running=false;
+  clearInterval(interval);
+  laps=[];
+  time.innerText="00:00.00";
+  tableBody.innerHTML="";
+  startStopBtn.innerText="スタート";
+}
+
+function rebuildTable(){
+  tableBody.innerHTML="";
+  laps.forEach((t,i)=>{
+    let tr=document.createElement("tr");
+    let dist=(i+1)*lapUnit;
+    let lap25="";
+    let lap50="";
+    let lap100="";
+
+    if(poolMode==="short"){
+      let basic=i===0?t:t-laps[i-1];
+      lap25=formatTime(basic);
+      if((i+1)%2===0) lap50=formatTime(t-(laps[i-2]||0));
+      if((i+1)%4===0) lap100=formatTime(t-(laps[i-4]||0));
+    }else{
+      lap25="";
+      lap50=formatTime(i===0?t:t-laps[i-1]);
+      if((i+1)%2===0) lap100=formatTime(t-(laps[i-2]||0));
+    }
+
+    tr.innerHTML=`
+      <td>${dist}m</td>
+      <td contenteditable="true" onblur="editTime(${i},this.innerText)">${formatTime(t)}</td>
+      <td>${lap25}</td>
+      <td>${lap50}</td>
+      <td>${lap100}</td>
+      <td><button onclick="deleteLap(${i})">✕</button></td>
+    `;
+    tableBody.appendChild(tr);
+  });
+}
+
+function editTime(i,val){
+  val=val.replace(/\D/g,"");
+  if(val.length<3) return;
+  let cs=parseInt(val.slice(-2));
+  let sec=parseInt(val.slice(-4,-2)||0);
+  let min=parseInt(val.slice(0,-4)||0);
+  laps[i]=(min*60+sec)*1000+cs*10;
+  rebuildTable();
+}
+
+function goInputScreen(){
+  mainScreen.classList.add("hidden");
+  inputScreen.classList.remove("hidden");
+  updatePreview();
+}
+
+function backToMain(){
+  inputScreen.classList.add("hidden");
+  mainScreen.classList.remove("hidden");
+}
+
+function updatePreview(){
+  totalTime.innerText=laps.length?formatTime(laps[laps.length-1]):"";
+  previewTable.innerHTML=document.querySelector("#mainScreen table").outerHTML;
+}
+
+async function finalSave(){
+  const sheet=document.querySelector(".resultSheet");
+
+  sheet.classList.add("save-mode");
+
+  document.querySelectorAll("button").forEach(b=>b.style.display="none");
+  document.querySelectorAll(".inlineInput").forEach(i=>i.classList.add("no-underline"));
+
+  await html2canvas(sheet).then(canvas=>{
+    let choice=confirm("OK→画像保存\nキャンセル→PDF保存");
+    if(choice){
+      let a=document.createElement("a");
+      a.download="RaceResult.png";
+      a.href=canvas.toDataURL();
+      a.click();
+    }else{
+      const {jsPDF}=window.jspdf;
+      let pdf=new jsPDF({
+        orientation:"portrait",
+        unit:"px",
+        format:[390,390*16/9]
+      });
+      pdf.addImage(canvas.toDataURL(),"PNG",0,0,390,390*16/9);
+      pdf.save("RaceResult.pdf");
+    }
+  });
+
+  sheet.classList.remove("save-mode");
+  document.querySelectorAll("button").forEach(b=>b.style.display="");
+  document.querySelectorAll(".inlineInput").forEach(i=>i.classList.remove("no-underline"));
+}
+
+</script>
+</body>
+</html>
